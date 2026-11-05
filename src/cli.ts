@@ -74,9 +74,10 @@ program
 
 program
   .command('start')
-  .description('Start the monitoring loop in foreground')
-  .action(() => {
-    handleStartCommand();
+  .description('Start the monitoring loop (foreground or background)')
+  .option('-b, --background', 'Run monitor detached in the background')
+  .action((options) => {
+    handleStartCommand(options);
   });
 
 program

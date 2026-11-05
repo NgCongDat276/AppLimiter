@@ -1,3 +1,6 @@
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { getDatabase, closeDatabase } from '../database/connection.js';
 import { AppRepository } from '../database/app.repository.js';
 import { UsageRepository } from '../database/usage.repository.js';
@@ -8,8 +11,46 @@ import { SingletonService } from '../services/singleton.service.js';
 import { Logger } from '../utils/logger.js';
 import { SystemClock } from '../core/clock.js';
 
-export async function handleStartCommand(): Promise<void> {
+export interface StartCommandOptions {
+  background?: boolean;
+}
+
+export async function handleStartCommand(options: StartCommandOptions = {}): Promise<void> {
   const singleton = new SingletonService();
+
+  if (options.background) {
+    const status = singleton.getStatus();
+    if (status.isRunning && status.lockInfo) {
+      console.log(`[AppLimiter] Monitor is already running in background (PID: ${status.lockInfo.pid}).`);
+      return;
+    }
+
+    const cliPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../cli.js'
+    );
+
+    const child = spawn(process.execPath, [cliPath, 'start'], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+
+    // Give it a brief moment to start and acquire lock
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    const updatedStatus = singleton.getStatus();
+    if (updatedStatus.isRunning && updatedStatus.lockInfo) {
+      console.log(`✓ Monitor started in background (PID: ${updatedStatus.lockInfo.pid}).`);
+    } else {
+      console.log('✓ Monitor process launched in background.');
+    }
+    console.log('  Use "app-limit monitor-status" to inspect.');
+    console.log('  Use "app-limit stop" to stop.');
+    return;
+  }
+
   const acquireResult = singleton.acquire();
 
   if (!acquireResult.acquired) {

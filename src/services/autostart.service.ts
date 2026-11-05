@@ -2,6 +2,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { getDefaultDatabasePath } from '../database/connection.js';
 
 export const TASK_NAME = 'AppLimiterMonitor';
@@ -43,7 +44,7 @@ export class AutostartService {
     const nodePath = process.execPath;
     const resolvedCli =
       cliScriptPath ??
-      path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Z]:)/i, '$1')), '../cli.js');
+      path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../cli.js');
 
     const vbsPath = this.getVbsLauncherPath();
     const cmdPath = this.getCmdLauncherPath();
@@ -68,87 +69,145 @@ export class AutostartService {
     return { vbsPath, cmdPath };
   }
 
+  public getStartupFolderPath(): string {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
+  }
+
+  public getStartupVbsPath(): string {
+    return path.join(this.getStartupFolderPath(), 'AppLimiter.vbs');
+  }
+
   /**
-   * Check if AppLimiter scheduled task exists.
+   * Check if AppLimiter autostart is enabled (via Windows Startup Folder or Task Scheduler).
    */
   public getStatus(): AutostartStatus {
     if (!this.isWindows()) {
       return {
         enabled: false,
         taskName: TASK_NAME,
-        details: 'Task Scheduler is only supported on Windows.',
+        details: 'Autostart is only supported on Windows.',
       };
     }
+
+    const startupVbs = this.getStartupVbsPath();
+    const isStartupFilePresent = fs.existsSync(startupVbs);
+
+    let isTaskSchedulerPresent = false;
+    let details: string | undefined;
 
     try {
       const output = execSync(`schtasks /query /tn "${TASK_NAME}" /fo LIST`, {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
       });
+      isTaskSchedulerPresent = true;
+      details = output.trim();
+    } catch {
+      // Not in Task Scheduler
+    }
+
+    if (isStartupFilePresent || isTaskSchedulerPresent) {
+      const methods: string[] = [];
+      if (isStartupFilePresent) methods.push(`Windows Startup folder (${startupVbs})`);
+      if (isTaskSchedulerPresent) methods.push(`Task Scheduler task "${TASK_NAME}"`);
       return {
         enabled: true,
         taskName: TASK_NAME,
-        details: output.trim(),
-      };
-    } catch {
-      return {
-        enabled: false,
-        taskName: TASK_NAME,
+        details: details ?? `Enabled via ${methods.join(' and ')}`,
       };
     }
+
+    return {
+      enabled: false,
+      taskName: TASK_NAME,
+    };
   }
 
   /**
-   * Enable autostart by registering a Task Scheduler job to run on user login.
+   * Enable autostart on Windows logon.
+   * Uses Windows Startup folder (requires zero administrator rights) and optionally Task Scheduler.
    */
   public enable(cliScriptPath?: string): { success: boolean; message: string } {
     if (!this.isWindows()) {
-      return { success: false, message: 'Windows Task Scheduler is only supported on Windows.' };
+      return { success: false, message: 'Autostart is only supported on Windows.' };
     }
 
     try {
       const { vbsPath } = this.generateLaunchers(cliScriptPath);
-      const actionCmd = `wscript.exe "${vbsPath}"`;
 
-      // /SC ONLOGON /RL LIMITED ensures standard user permission without UAC prompt
-      execSync(`schtasks /create /tn "${TASK_NAME}" /tr "${actionCmd}" /sc onlogon /f /rl limited`, {
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      // 1. Copy VBS launcher to Windows user Startup folder (works without Administrator permissions)
+      const startupFolder = this.getStartupFolderPath();
+      if (!fs.existsSync(startupFolder)) {
+        fs.mkdirSync(startupFolder, { recursive: true });
+      }
+      const startupVbs = this.getStartupVbsPath();
+      fs.copyFileSync(vbsPath, startupVbs);
+
+      // 2. Also attempt Task Scheduler registration (will succeed if running with elevated rights)
+      let taskRegistered = false;
+      try {
+        const actionCmd = `wscript.exe "${vbsPath}"`;
+        execSync(`schtasks /create /tn "${TASK_NAME}" /tr "${actionCmd}" /sc onlogon /f /rl limited`, {
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        taskRegistered = true;
+      } catch {
+        // Fallback to Startup folder is already active
+      }
+
+      const methodMsg = taskRegistered
+        ? 'Windows Task Scheduler and Startup folder'
+        : 'Windows user Startup folder';
 
       return {
         success: true,
-        message: `Successfully registered scheduled task "${TASK_NAME}" to run on user logon.`,
+        message: `Successfully enabled autostart via ${methodMsg}.`,
       };
     } catch (err: unknown) {
       return {
         success: false,
-        message: `Failed to create scheduled task: ${(err as Error).message}`,
+        message: `Failed to enable autostart: ${(err as Error).message}`,
       };
     }
   }
 
   /**
-   * Disable autostart by deleting the Task Scheduler job.
+   * Disable autostart by cleaning up Startup folder and Task Scheduler.
    */
   public disable(): { success: boolean; message: string } {
     if (!this.isWindows()) {
-      return { success: false, message: 'Windows Task Scheduler is only supported on Windows.' };
+      return { success: false, message: 'Autostart is only supported on Windows.' };
     }
 
+    let cleaned = false;
+
+    // 1. Remove from Windows Startup folder
+    try {
+      const startupVbs = this.getStartupVbsPath();
+      if (fs.existsSync(startupVbs)) {
+        fs.unlinkSync(startupVbs);
+        cleaned = true;
+      }
+    } catch {
+      // Ignore
+    }
+
+    // 2. Remove from Task Scheduler
     try {
       execSync(`schtasks /delete /tn "${TASK_NAME}" /f`, {
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['ignore', 'pipe', 'ignore'],
       });
-      return {
-        success: true,
-        message: `Successfully deleted scheduled task "${TASK_NAME}".`,
-      };
-    } catch (err: unknown) {
-      // If task didn't exist, treat as success/already disabled
-      return {
-        success: true,
-        message: `Autostart task "${TASK_NAME}" was not found or already disabled.`,
-      };
+      cleaned = true;
+    } catch {
+      // Ignore
     }
+
+    return {
+      success: true,
+      message: cleaned
+        ? 'Autostart has been disabled successfully.'
+        : `Autostart was not found or already disabled.`,
+    };
   }
 }
