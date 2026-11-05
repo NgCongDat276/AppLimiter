@@ -5,9 +5,10 @@
 ---
 
 ## 📑 Mục lục
+
 - [Tính năng nổi bật](#tính-năng-nổi-bật)
 - [Yêu cầu hệ thống](#yêu-cầu-hệ-thống)
-- [Cài đặt & Build](#cài-đặt--build)
+- [Cài đặt &amp; Build](#cài-đặt--build)
 - [Hướng dẫn sử dụng CLI](#hướng-dẫn-sử-dụng-cli)
   - [1. Thêm ứng dụng (`add`)](#1-thêm-ứng-dụng-add)
   - [2. Xem danh sách (`list`)](#2-xem-danh-sách-list)
@@ -89,7 +90,8 @@ Hiển thị toàn bộ các ứng dụng đã được cấu hình trong cơ s�
 app-limit list
 ```
 
-*Ví dụ output:*
+_Ví dụ output:_
+
 ```text
 App                 Limit       Lock        Enabled   Created
 -----------------------------------------------------------------
@@ -110,7 +112,8 @@ app-limit status
 app-limit status chrome.exe
 ```
 
-*Ví dụ bảng tổng quan:*
+_Ví dụ bảng tổng quan:_
+
 ```text
 App                 Used        Limit       Lock        Status        Remaining
 --------------------------------------------------------------------------
@@ -119,7 +122,8 @@ discord.exe         0m          45m         2h          LOCKED        1h 12m loc
 notepad.exe         0m          30m         1h          AVAILABLE     30m usage
 ```
 
-*Ví dụ chi tiết một app:*
+_Ví dụ chi tiết một app:_
+
 ```text
 Status Details: chrome.exe
 ----------------------------------------------------
@@ -197,11 +201,13 @@ app-limit autostart disable
 ## Nguyên lý hoạt động cốt lõi
 
 ### 1. State Machine (Máy trạng thái)
+
 - **AVAILABLE:** Ứng dụng không chạy, không bị khóa, còn thời lượng cho phép.
 - **RUNNING:** Ứng dụng đang có ít nhất 1 tiến trình chạy trên OS, thời gian được tính cộng dồn.
 - **LOCKED:** Ứng dụng đã dùng hết giới hạn (`used >= limit`). Khi rơi vào trạng thái này, ứng dụng sẽ bị đóng ngay lập tức. Mọi nỗ lực mở lại trong thời gian khóa đều bị monitor đóng lại trong vòng 1 giây. Khi hết thời gian khóa (`now >= locked_until`), ứng dụng tự động chuyển về `AVAILABLE` với bộ đếm `used = 0` cho chu kỳ mới.
 
 ### 2. Ranh giới nửa đêm (Local Midnight 00:00)
+
 - Múi giờ sử dụng là **giờ địa phương của Windows** (Local Calendar Date `YYYY-MM-DD`).
 - Ngay khi phát hiện bước sang ngày mới (hoặc khi bật máy sau nửa đêm):
   - Mọi ứng dụng đang bị `LOCKED` được mở khóa ngay lập tức.
@@ -210,6 +216,7 @@ app-limit autostart disable
   - Nếu ứng dụng đang chạy xuyên qua nửa đêm, thời gian được phân chia chuẩn xác: số phút trước 00:00 tính cho ngày cũ, số phút sau 00:00 tính cho ngày mới.
 
 ### 3. Vị trí lưu trữ dữ liệu
+
 - **Cơ sở dữ liệu SQLite:** `%LOCALAPPDATA%\AppLimiter\app-limiter.db`
 - **File Singleton Lock:** `%LOCALAPPDATA%\AppLimiter\monitor.lock`
 - **File Nhật ký Log:** `%LOCALAPPDATA%\AppLimiter\logs\app-limiter.log`
@@ -220,9 +227,9 @@ app-limit autostart disable
 
 > ⚠️ **QUAN TRỌNG:**
 > Khi ứng dụng chạm ngưỡng giới hạn thời gian hoặc cố mở lại trong thời gian khóa, App Limiter sử dụng lệnh kết thúc tiến trình Windows (`taskkill /F`).
-> 
+>
 > **Mọi dữ liệu chưa được lưu trong ứng dụng đó (như file chưa Save trong văn bản, tab làm việc dang dở) có thể bị mất.**
-> 
+>
 > - Hãy cấu hình thời gian phù hợp và chủ động lưu tài liệu làm việc.
 > - Khuyến nghị thử nghiệm trước với các ứng dụng giải trí hoặc công cụ đơn giản (như Notepad, trình duyệt) với thời lượng ngắn (`--limit 1m --lock 2m`) trước khi áp dụng lâu dài.
 

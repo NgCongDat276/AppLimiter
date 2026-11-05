@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS apps (
   limit_seconds INTEGER NOT NULL CHECK (limit_seconds > 0),
   lock_seconds INTEGER NOT NULL CHECK (lock_seconds > 0),
   enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
 CREATE TABLE IF NOT EXISTS app_usage (

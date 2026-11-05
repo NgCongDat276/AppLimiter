@@ -48,8 +48,8 @@ export class AppRepository {
     }
 
     const stmt = this.db.prepare(`
-      INSERT INTO apps (process_name, limit_seconds, lock_seconds, enabled)
-      VALUES (?, ?, ?, 1)
+      INSERT INTO apps (process_name, limit_seconds, lock_seconds, enabled, created_at)
+      VALUES (?, ?, ?, 1, datetime('now', 'localtime'))
     `);
 
     const result = stmt.run(normalized, limitSeconds, lockSeconds);
