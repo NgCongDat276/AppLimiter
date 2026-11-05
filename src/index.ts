@@ -9,3 +9,6 @@ export * from './database/usage.repository.js';
 export * from './services/process.service.js';
 export * from './services/usage.service.js';
 export * from './services/monitor.service.js';
+export * from './services/singleton.service.js';
+export * from './services/autostart.service.js';
+export * from './utils/logger.js';

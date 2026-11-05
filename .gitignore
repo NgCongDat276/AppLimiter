@@ -6,3 +6,4 @@ dist/
 APP_LIMITER_PROJECT_PLAN.md
 logs/
 .env
+.agy/
