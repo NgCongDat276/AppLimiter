@@ -1,0 +1,195 @@
+import type { AppRepository } from '../database/app.repository.js';
+import type { UsageService } from './usage.service.js';
+import type { ProcessAdapter, Clock } from '../core/types.js';
+import { ProcessService } from './process.service.js';
+import { SystemClock } from '../core/clock.js';
+
+export interface MonitorServiceOptions {
+  appRepo: AppRepository;
+  usageService: UsageService;
+  processAdapter?: ProcessAdapter;
+  clock?: Clock;
+  pollingIntervalMs?: number;
+  checkpointIntervalMs?: number;
+  /** Minimum interval between repeated PROCESS_CLOSE_FAILED logs for the same app. */
+  failureLogThrottleMs?: number;
+  logger?: MonitorLogger;
+}
+
+export interface MonitorLogger {
+  log(message: string): void;
+  error(message: string): void;
+}
+
+export class MonitorService {
+  private appRepo: AppRepository;
+  private usageService: UsageService;
+  private processAdapter: ProcessAdapter;
+  private clock: Clock;
+  private logger: MonitorLogger;
+
+  private pollingIntervalMs: number;
+  private checkpointIntervalMs: number;
+  private failureLogThrottleMs: number;
+  private lastCloseFailureLogMs = new Map<string, number>();
+
+  private isRunning = false;
+  private isTicking = false;
+  private timer: NodeJS.Timeout | null = null;
+  private lastCheckpointMs = 0;
+
+  constructor(options: MonitorServiceOptions) {
+    this.appRepo = options.appRepo;
+    this.usageService = options.usageService;
+    this.processAdapter = options.processAdapter ?? new ProcessService();
+    this.clock = options.clock ?? new SystemClock();
+    this.pollingIntervalMs = options.pollingIntervalMs ?? 1000;
+    this.checkpointIntervalMs = options.checkpointIntervalMs ?? 5000;
+    this.failureLogThrottleMs = options.failureLogThrottleMs ?? 60_000;
+    this.logger = options.logger ?? console;
+  }
+
+  /**
+   * Run a single monitoring tick.
+   * Takes a single snapshot of OS processes, computes elapsed usage,
+   * and checkpoints periodically.
+   */
+  public async tick(): Promise<void> {
+    if (this.isTicking) {
+      return; // Prevent overlapping tick executions
+    }
+
+    this.isTicking = true;
+    try {
+      const nowMs = this.clock.nowMs();
+      const apps = this.appRepo.list().filter((a) => a.enabled);
+
+      if (apps.length === 0) {
+        return;
+      }
+
+      // Single process snapshot for all apps
+      const snapshot = await this.processAdapter.getSnapshot();
+
+      // Record elapsed time for all monitored apps
+      const results = this.usageService.recordTick(apps, snapshot.runningNames, nowMs);
+
+      let stateChanged = false;
+      for (const app of apps) {
+        const result = results.get(app.id);
+        if (!result) continue;
+
+        if (result.action !== 'NONE') {
+          stateChanged = true;
+          this.logEvent(result.action, app.processName, result.newLockedUntilMs);
+        }
+
+        if (result.shouldCloseProcess) {
+          await this.closeApp(app.processName, nowMs);
+        }
+      }
+
+      // Persist immediately on state transitions; otherwise periodic checkpoint
+      if (stateChanged || nowMs - this.lastCheckpointMs >= this.checkpointIntervalMs) {
+        this.usageService.checkpoint();
+        this.lastCheckpointMs = nowMs;
+      }
+    } finally {
+      this.isTicking = false;
+    }
+  }
+
+  private logEvent(action: string, processName: string, lockedUntilMs: number | null): void {
+    switch (action) {
+      case 'LOCKED':
+        this.logger.log(
+          `[AppLimiter] LOCKED ${processName} until ${new Date(lockedUntilMs ?? 0).toLocaleString()}`
+        );
+        break;
+      case 'UNLOCKED':
+        this.logger.log(`[AppLimiter] UNLOCKED ${processName} (new cycle started)`);
+        break;
+      case 'DAY_RESET':
+        this.logger.log(`[AppLimiter] DAY_RESET ${processName} (usage reset, lock cleared)`);
+        break;
+    }
+  }
+
+  /**
+   * Close all processes of a locked app. Never throws: failures are logged
+   * (throttled to avoid spamming every second) and retried on the next tick.
+   */
+  private async closeApp(processName: string, nowMs: number): Promise<void> {
+    try {
+      const res = await this.processAdapter.closeProcess(processName);
+      if (res.success) {
+        this.lastCloseFailureLogMs.delete(processName);
+        if (res.closedCount > 0) {
+          this.logger.log(`[AppLimiter] Closed ${processName} (${res.closedCount} process(es))`);
+        }
+        return;
+      }
+      this.logCloseFailure(processName, res.error ?? 'unknown error', nowMs);
+    } catch (err: unknown) {
+      this.logCloseFailure(processName, (err as Error).message ?? String(err), nowMs);
+    }
+  }
+
+  private logCloseFailure(processName: string, error: string, nowMs: number): void {
+    const last = this.lastCloseFailureLogMs.get(processName);
+    if (last !== undefined && nowMs - last < this.failureLogThrottleMs) {
+      return;
+    }
+    this.lastCloseFailureLogMs.set(processName, nowMs);
+    this.logger.error(`[AppLimiter] PROCESS_CLOSE_FAILED ${processName}: ${error}`);
+  }
+
+  /**
+   * Start the foreground polling loop.
+   */
+  public start(): void {
+    if (this.isRunning) {
+      return;
+    }
+
+    this.isRunning = true;
+    this.lastCheckpointMs = this.clock.nowMs();
+
+    const loop = async () => {
+      if (!this.isRunning) return;
+
+      try {
+        await this.tick();
+      } catch (err: unknown) {
+        console.error('[MonitorService] Error during tick:', err);
+      }
+
+      if (this.isRunning) {
+        this.timer = setTimeout(loop, this.pollingIntervalMs);
+      }
+    };
+
+    // Begin immediately
+    loop();
+  }
+
+  /**
+   * Stop the loop and flush dirty data to database.
+   */
+  public stop(): void {
+    this.isRunning = false;
+
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+
+    // Flush any pending unsaved usage data to SQLite
+    this.usageService.checkpoint(true);
+  }
+
+  public isMonitoring(): boolean {
+    return this.isRunning;
+  }
+}
+

@@ -1,0 +1,37 @@
+{
+  "name": "app-limiter",
+  "version": "1.0.0",
+  "description": "Windows CLI tool to monitor and limit application usage time",
+  "type": "module",
+  "bin": {
+    "app-limit": "./dist/cli.js"
+  },
+  "scripts": {
+    "dev": "tsx src/cli.ts",
+    "build": "tsc",
+    "start": "node dist/cli.js start",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "keywords": [
+    "limiter",
+    "cli",
+    "productivity",
+    "windows",
+    "process-monitor"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "better-sqlite3": "^11.8.1",
+    "commander": "^12.1.0",
+    "ps-list": "^8.1.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
