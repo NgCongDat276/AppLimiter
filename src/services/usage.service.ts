@@ -27,6 +27,16 @@ export class UsageService {
   ) {}
 
   /**
+   * Run once when the monitor starts: reset rows left over from a previous day
+   * (e.g. monitor off at 23:00, restarted at 08:00 the next day — TC-08) and drop orphans.
+   */
+  public resetStaleUsage(nowMs?: number): { reset: number; deleted: number } {
+    const currentNow = nowMs ?? this.clock.nowMs();
+    this.sessions.clear();
+    return this.usageRepo.resetStaleUsage(this.clock.localDate(currentNow), currentNow);
+  }
+
+  /**
    * Initialize or retrieve in-memory session for a given app.
    */
   public getOrCreateSession(config: AppConfig, nowMs?: number): AppSessionState {

@@ -1,6 +1,7 @@
 export * from './core/types.js';
 export * from './core/duration.js';
 export * from './core/clock.js';
+export * from './core/date-boundary.js';
 export * from './core/state-machine.js';
 export * from './database/connection.js';
 export * from './database/app.repository.js';

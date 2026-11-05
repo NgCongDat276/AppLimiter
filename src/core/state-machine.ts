@@ -1,5 +1,5 @@
 import type { AppConfig, AppUsage, AppStatus, AppStatusInfo } from './types.js';
-import { formatLocalDate } from './clock.js';
+import { getLocalDate, secondsOnDate } from './date-boundary.js';
 
 export const DEFAULT_MAX_GAP_MS = 3000; // Intervals > 3s indicate sleep/suspension in 1s polling
 
@@ -108,45 +108,34 @@ export function calculateElapsedUsage(input: AdvanceUsageInput): AdvanceUsageRes
     currentUsage,
     isRunning,
     lastSampleTimeMs,
-    lastWasRunning,
     currentNowMs,
     maxGapMs = DEFAULT_MAX_GAP_MS,
   } = input;
 
-  const currentDateStr = formatLocalDate(new Date(currentNowMs));
+  const currentDateStr = getLocalDate(currentNowMs);
   const isDateChanged = currentUsage.usageDate !== currentDateStr;
 
-  // 1. Check if date changed (00:00 midnight reset rule)
+  // 1. Day change has the HIGHEST priority (plan 3.3 / 3.6): reset usage and clear any lock,
+  //    even one that would still be active, before looking at locks or counting time.
   if (isDateChanged) {
-    const curDateObj = new Date(currentNowMs);
-    const midnightMs = new Date(
-      curDateObj.getFullYear(),
-      curDateObj.getMonth(),
-      curDateObj.getDate(),
-      0,
-      0,
-      0,
-      0
-    ).getTime();
+    const gapIgnored = lastSampleTimeMs !== null && currentNowMs - lastSampleTimeMs > maxGapMs;
 
-    let postMidnightSeconds = 0;
-    if (isRunning && lastWasRunning && lastSampleTimeMs !== null) {
-      const deltaFromMidnight = currentNowMs - midnightMs;
-      if (deltaFromMidnight > 0 && deltaFromMidnight <= maxGapMs) {
-        postMidnightSeconds = deltaFromMidnight / 1000;
-      }
+    // Split the observed interval at midnight: seconds before 00:00 belonged to the old day
+    // (which is discarded, no history kept); only seconds on the new day count (plan 3.4).
+    let newDaySeconds = 0;
+    if (isRunning && lastSampleTimeMs !== null && !gapIgnored) {
+      newDaySeconds = secondsOnDate(lastSampleTimeMs, currentNowMs, currentDateStr);
     }
 
-    // Day reset has priority over any lock from the previous day (plan sections 3.3, 3.6).
     // applyLimitRule only re-locks if the new day's few seconds already reach a tiny limit.
     return applyLimitRule(
       {
-        newUsedSeconds: postMidnightSeconds,
+        newUsedSeconds: newDaySeconds,
         newLockedUntilMs: null,
         newUsageDate: currentDateStr,
         isDateChanged: true,
-        elapsedSecondsAdded: postMidnightSeconds,
-        wasGapIgnored: false,
+        elapsedSecondsAdded: newDaySeconds,
+        wasGapIgnored: gapIgnored,
         action: 'DAY_RESET',
       },
       config,

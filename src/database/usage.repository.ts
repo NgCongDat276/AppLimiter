@@ -117,4 +117,30 @@ export class UsageRepository {
     `);
     stmt.run(todayDate, nowMs);
   }
+
+  /**
+   * Startup/day-change cleanup in a single transaction (plan 7.2):
+   * - rows from any other day are reset (usage = 0, lock cleared), apps config untouched;
+   * - orphan rows whose app no longer exists are deleted.
+   * Returns how many rows were reset / deleted.
+   */
+  public resetStaleUsage(todayDate: string, nowMs = Date.now()): { reset: number; deleted: number } {
+    const resetStmt = this.db.prepare(`
+      UPDATE app_usage
+      SET usage_date = ?, used_seconds = 0, locked_until_ms = NULL, updated_at_ms = ?
+      WHERE usage_date <> ?
+    `);
+    const deleteOrphansStmt = this.db.prepare(`
+      DELETE FROM app_usage
+      WHERE app_id NOT IN (SELECT id FROM apps)
+    `);
+
+    const run = this.db.transaction(() => {
+      const deleted = deleteOrphansStmt.run().changes;
+      const reset = resetStmt.run(todayDate, nowMs, todayDate).changes;
+      return { reset, deleted };
+    });
+
+    return run();
+  }
 }

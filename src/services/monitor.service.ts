@@ -155,6 +155,15 @@ export class MonitorService {
     this.isRunning = true;
     this.lastCheckpointMs = this.clock.nowMs();
 
+    // Daily reset must not rely on being awake at 00:00: reconcile stale rows on startup.
+    const { reset, deleted } = this.usageService.resetStaleUsage(this.lastCheckpointMs);
+    if (reset > 0) {
+      this.logger.log(`[AppLimiter] DAY_RESET ${reset} app(s) carried over from a previous day`);
+    }
+    if (deleted > 0) {
+      this.logger.log(`[AppLimiter] Removed ${deleted} orphan usage row(s)`);
+    }
+
     const loop = async () => {
       if (!this.isRunning) return;
 
