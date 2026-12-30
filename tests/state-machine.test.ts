@@ -65,6 +65,20 @@ describe('state-machine', () => {
       expect(status.remainingUsageSeconds).toBe(3600); // fresh limit
       expect(status.remainingLockSeconds).toBe(0);
     });
+
+    it('returns AVAILABLE with fresh limit when lock has expired on same day', () => {
+      const expiredUsage: AppUsage = {
+        ...sampleUsage,
+        usedSeconds: 3600,
+        lockedUntilMs: baseNow - 5000, // expired 5 seconds ago
+      };
+      const status = resolveAppStatus(sampleConfig, expiredUsage, false, baseNow, '2026-10-24');
+      expect(status.status).toBe('AVAILABLE');
+      expect(status.remainingUsageSeconds).toBe(3600); // fresh limit for new cycle
+      expect(status.remainingLockSeconds).toBe(0);
+      expect(status.usage.usedSeconds).toBe(0);
+      expect(status.usage.lockedUntilMs).toBeNull();
+    });
   });
 
   describe('calculateElapsedUsage', () => {

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getDatabase, closeDatabase } from '../database/connection.js';
@@ -60,21 +61,43 @@ export async function handleStartCommand(options: StartCommandOptions = {}): Pro
     process.exit(1);
   }
 
+  // Clean any leftover stop signal file from previous runs
+  singleton.clearStopSignal();
+
   const logger = new Logger();
 
   // Register clean exit handlers
   let isShuttingDown = false;
+  let stopCheckTimer: NodeJS.Timeout | null = null;
+  let stopWatcher: fs.FSWatcher | null = null;
+
   const shutdown = () => {
     if (isShuttingDown) return;
     isShuttingDown = true;
 
+    if (stopCheckTimer) {
+      clearInterval(stopCheckTimer);
+      stopCheckTimer = null;
+    }
+    if (stopWatcher) {
+      try {
+        stopWatcher.close();
+      } catch {
+        // Ignore
+      }
+      stopWatcher = null;
+    }
+
     logger.info('\n[AppLimiter] Stopping monitor and flushing status...');
-    try {
-      monitorService.stop();
-    } catch {
-      // Ignore
+    if (monitorService) {
+      try {
+        monitorService.stop();
+      } catch {
+        // Ignore
+      }
     }
     try {
+      singleton.clearStopSignal();
       singleton.release();
     } catch {
       // Ignore
@@ -88,10 +111,36 @@ export async function handleStartCommand(options: StartCommandOptions = {}): Pro
     process.exit(0);
   };
 
+  // Poll for graceful stop-signal file (e.g. sent by "app-limit stop")
+  stopCheckTimer = setInterval(() => {
+    if (singleton.hasStopSignal(process.pid)) {
+      shutdown();
+    }
+  }, 500);
+  stopCheckTimer.unref();
+
+  // Watch lock directory for immediate response when stop-signal file is created
+  try {
+    const lockDir = path.dirname(singleton.getLockFilePath());
+    if (fs.existsSync(lockDir)) {
+      stopWatcher = fs.watch(lockDir, (_eventType, filename) => {
+        if (filename && filename.includes('monitor.stop')) {
+          if (singleton.hasStopSignal(process.pid)) {
+            shutdown();
+          }
+        }
+      });
+      stopWatcher.unref();
+    }
+  } catch {
+    // Polling interval acts as reliable fallback
+  }
+
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
   process.on('exit', () => {
     try {
+      singleton.clearStopSignal();
       singleton.release();
     } catch {
       // Ignore

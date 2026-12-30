@@ -9,6 +9,7 @@ import { handleUpdateCommand } from './commands/update.command.js';
 import { handleStopCommand } from './commands/stop.command.js';
 import { handleMonitorStatusCommand } from './commands/monitor-status.command.js';
 import { handleAutostartCommand } from './commands/autostart.command.js';
+import { handleLogsCommand } from './commands/logs.command.js';
 
 const program = new Command();
 
@@ -99,6 +100,17 @@ program
   .description('Manage Windows Task Scheduler autostart on logon (enable, disable, status)')
   .action((action) => {
     handleAutostartCommand(action);
+  });
+
+program
+  .command('logs')
+  .description('View monitor logs in a git-log-style pager (Space: next page, q: quit)')
+  .option('-n, --lines <number>', 'Limit the number of recent log lines to display')
+  .option('-l, --level <level>', 'Filter logs by level (INFO, WARN, ERROR)')
+  .option('--oldest', 'Show oldest log entries first (chronological order)')
+  .option('--no-pager', 'Print logs directly without interactive paging')
+  .action(async (options) => {
+    await handleLogsCommand(options);
   });
 
 program.parse(process.argv);

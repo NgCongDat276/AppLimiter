@@ -41,7 +41,12 @@ export class AutostartService {
       fs.mkdirSync(this.baseDir, { recursive: true });
     }
 
-    const nodePath = process.execPath;
+    let nodePath = process.execPath;
+    try {
+      nodePath = fs.realpathSync(process.execPath);
+    } catch {
+      // Fallback to process.execPath if realpath fails
+    }
     const resolvedCli =
       cliScriptPath ??
       path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../cli.js');
@@ -94,14 +99,16 @@ export class AutostartService {
     const isStartupFilePresent = fs.existsSync(startupVbs);
 
     let isTaskSchedulerPresent = false;
+    let isElevated = false;
     let details: string | undefined;
 
     try {
-      const output = execSync(`schtasks /query /tn "${TASK_NAME}" /fo LIST`, {
+      const output = execSync(`schtasks /query /tn "${TASK_NAME}" /fo LIST /v`, {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
       });
       isTaskSchedulerPresent = true;
+      isElevated = output.includes('HighestAvailable') || output.includes('HIGHEST');
       details = output.trim();
     } catch {
       // Not in Task Scheduler
@@ -109,12 +116,18 @@ export class AutostartService {
 
     if (isStartupFilePresent || isTaskSchedulerPresent) {
       const methods: string[] = [];
-      if (isStartupFilePresent) methods.push(`Windows Startup folder (${startupVbs})`);
-      if (isTaskSchedulerPresent) methods.push(`Task Scheduler task "${TASK_NAME}"`);
+      if (isTaskSchedulerPresent) {
+        methods.push(
+          `Task Scheduler task "${TASK_NAME}" (${isElevated ? 'Administrator / Highest privileges' : 'Standard User privileges'})`
+        );
+      }
+      if (isStartupFilePresent) {
+        methods.push(`Windows Startup folder (${startupVbs})`);
+      }
       return {
         enabled: true,
         taskName: TASK_NAME,
-        details: details ?? `Enabled via ${methods.join(' and ')}`,
+        details: `Enabled via ${methods.join(' and ')}`,
       };
     }
 
@@ -136,29 +149,55 @@ export class AutostartService {
     try {
       const { vbsPath } = this.generateLaunchers(cliScriptPath);
 
-      // 1. Copy VBS launcher to Windows user Startup folder (works without Administrator permissions)
-      const startupFolder = this.getStartupFolderPath();
-      if (!fs.existsSync(startupFolder)) {
-        fs.mkdirSync(startupFolder, { recursive: true });
-      }
-      const startupVbs = this.getStartupVbsPath();
-      fs.copyFileSync(vbsPath, startupVbs);
-
-      // 2. Also attempt Task Scheduler registration (will succeed if running with elevated rights)
+      // 1. Attempt Task Scheduler registration with highest privileges first (Administrator)
       let taskRegistered = false;
+      let isElevated = false;
+      const actionCmd = `wscript.exe "${vbsPath}"`;
+
       try {
-        const actionCmd = `wscript.exe "${vbsPath}"`;
-        execSync(`schtasks /create /tn "${TASK_NAME}" /tr "${actionCmd}" /sc onlogon /f /rl limited`, {
+        execSync(`schtasks /create /tn "${TASK_NAME}" /tr "${actionCmd}" /sc onlogon /f /rl highest`, {
           stdio: ['ignore', 'pipe', 'ignore'],
         });
         taskRegistered = true;
+        isElevated = true;
       } catch {
-        // Fallback to Startup folder is already active
+        // Fallback: try Task Scheduler with limited privileges
+        try {
+          execSync(`schtasks /create /tn "${TASK_NAME}" /tr "${actionCmd}" /sc onlogon /f /rl limited`, {
+            stdio: ['ignore', 'pipe', 'ignore'],
+          });
+          taskRegistered = true;
+        } catch {
+          // Task Scheduler unavailable or not permitted
+        }
       }
 
-      const methodMsg = taskRegistered
-        ? 'Windows Task Scheduler and Startup folder'
-        : 'Windows user Startup folder';
+      // 2. Setup Startup folder if Task Scheduler failed, or clean it up if Task Scheduler highest succeeded
+      const startupVbs = this.getStartupVbsPath();
+      if (taskRegistered && isElevated) {
+        if (fs.existsSync(startupVbs)) {
+          try {
+            fs.unlinkSync(startupVbs);
+          } catch {
+            // Ignore
+          }
+        }
+      } else {
+        const startupFolder = this.getStartupFolderPath();
+        if (!fs.existsSync(startupFolder)) {
+          fs.mkdirSync(startupFolder, { recursive: true });
+        }
+        fs.copyFileSync(vbsPath, startupVbs);
+      }
+
+      let methodMsg = '';
+      if (isElevated) {
+        methodMsg = 'Windows Task Scheduler (Administrator / Highest privileges)';
+      } else if (taskRegistered) {
+        methodMsg = 'Windows Task Scheduler (Standard User privileges) and Startup folder';
+      } else {
+        methodMsg = 'Windows user Startup folder (Standard User privileges)';
+      }
 
       return {
         success: true,

@@ -141,7 +141,10 @@ export class MonitorService {
       return;
     }
     this.lastCloseFailureLogMs.set(processName, nowMs);
-    this.logger.error(`[AppLimiter] PROCESS_CLOSE_FAILED ${processName}: ${error}`);
+    const adminTip = error.includes('Access is denied')
+      ? ' (Access denied: app runs as Administrator/protected. Run AppLimiter as Administrator or configure Task Scheduler with highest privileges)'
+      : '';
+    this.logger.error(`[AppLimiter] PROCESS_CLOSE_FAILED ${processName}: ${error}${adminTip}`);
   }
 
   /**

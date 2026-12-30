@@ -17,6 +17,7 @@
   - [5. Xóa ứng dụng (`remove`)](#5-xóa-ứng-dụng-remove)
   - [6. Chạy Monitor (`start`, `stop`, `monitor-status`)](#6-chạy-monitor-start-stop-monitor-status)
   - [7. Tự khởi động cùng Windows (`autostart`)](#7-tự-khởi-động-cùng-windows-autostart)
+  - [8. Xem nhật ký hoạt động (`logs`)](#8-xem-nhật-ký-hoạt-động-logs)
 - [Nguyên lý hoạt động cốt lõi](#nguyên-lý-hoạt-động-cốt-lõi)
 - [Cảnh báo an toàn dữ liệu](#cảnh-báo-an-toàn-dữ-liệu)
 - [Kiểm thử (Tests)](#kiểm-thử-tests)
@@ -57,11 +58,23 @@ npm install
 # Biên dịch mã nguồn TypeScript sang JavaScript
 npm run build
 
-# (Tùy chọn) Đăng ký lệnh `app-limit` trên toàn hệ thống
+# (Tùy chọn) Đăng ký lệnh `app-limit` và `app-limiter` trên toàn hệ thống
 npm link
 ```
 
-Sau khi `npm link`, bạn có thể gõ trực tiếp lệnh `app-limit` từ bất kỳ terminal nào. Nếu không dùng `npm link`, bạn có thể chạy qua `node dist/cli.js` hoặc `npm run dev -- <command>`.
+Sau khi `npm link`, bạn có thể gõ trực tiếp lệnh `app-limit` (hoặc `app-limiter`) từ bất kỳ terminal nào. Nếu không dùng `npm link`, bạn có thể chạy qua `node dist/cli.js` hoặc `npm run dev -- <command>`.
+
+### Dùng song song nhiều phiên bản Node (với `nvm-windows`)
+
+Vì `better-sqlite3` là native addon biên dịch theo từng phiên bản Node, nếu bạn thường xuyên chuyển `nvm` sang bản cũ hơn (như Node 16) để làm dự án khác, hãy dùng bộ launcher cố định Node 22 trong thư mục `bin/`:
+
+- **`bin\app-limit.cmd`**: Tự động tìm bản `v22.*` mới nhất trong `%NVM_HOME%` để chạy CLI, hoàn toàn độc lập với phiên bản Node hiện hành của `nvm`. Thêm `D:\APPS\Limiter\bin` vào biến môi trường User `PATH` để gọi trực tiếp `app-limit` ở mọi nơi.
+- **`bin\node22.cmd`**: Chạy các lệnh dev/build/test bằng Node 22 mà không cần đổi `nvm`:
+
+```powershell
+.\bin\node22.cmd npm run build
+.\bin\node22.cmd npm test
+```
 
 ---
 
@@ -174,6 +187,9 @@ Tiến trình monitor thực hiện quét định kỳ (~1 giây/lần) để c�
 # Khởi động monitor ở chế độ foreground (bấm Ctrl+C để dừng an toàn)
 app-limit start
 
+# Khởi động monitor chạy ngầm (background)
+app-limit start -b
+
 # Kiểm tra tình trạng tiến trình monitor đang chạy
 app-limit monitor-status
 
@@ -194,6 +210,24 @@ app-limit autostart status
 
 # Hủy tự khởi động
 app-limit autostart disable
+```
+
+### 8. Xem nhật ký hoạt động (`logs`)
+
+Xem log sự kiện của monitor theo kiểu phân trang tương tự `git log` (mặc định mới nhất ở trên cùng; nhấn `Space`/`Enter` để cuộn tiếp, `q` để thoát):
+
+```powershell
+# Xem log có phân trang
+app-limit logs
+
+# Giới hạn 50 dòng mới nhất
+app-limit logs -n 50
+
+# Lọc theo mức log (INFO, WARN, ERROR)
+app-limit logs -l WARN
+
+# Hiển thị từ cũ đến mới và in trực tiếp không phân trang
+app-limit logs --oldest --no-pager
 ```
 
 ---

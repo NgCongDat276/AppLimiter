@@ -63,9 +63,9 @@ export function resolveAppStatus(
   todayDate: string
 ): AppStatusInfo {
   // If usage record is from a previous day, treat it as reset for today
-  const effectiveUsage: AppUsage =
+  let effectiveUsage: AppUsage =
     usage && usage.usageDate === todayDate
-      ? usage
+      ? { ...usage }
       : {
           appId: config.id,
           usageDate: todayDate,
@@ -73,6 +73,12 @@ export function resolveAppStatus(
           lockedUntilMs: null,
           updatedAtMs: nowMs,
         };
+
+  // If lock period has expired on the same day, clear lock and start a fresh cycle at 0 (plan 3.3)
+  if (effectiveUsage.lockedUntilMs !== null && nowMs >= effectiveUsage.lockedUntilMs) {
+    effectiveUsage.lockedUntilMs = null;
+    effectiveUsage.usedSeconds = 0;
+  }
 
   const isLocked = effectiveUsage.lockedUntilMs !== null && nowMs < effectiveUsage.lockedUntilMs;
 

@@ -4,7 +4,8 @@
   "description": "Windows CLI tool to monitor and limit application usage time",
   "type": "module",
   "bin": {
-    "app-limit": "./dist/cli.js"
+    "app-limit": "./dist/cli.js",
+    "app-limiter": "./dist/cli.js"
   },
   "scripts": {
     "dev": "tsx src/cli.ts",

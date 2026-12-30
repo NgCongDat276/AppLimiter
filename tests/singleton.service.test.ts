@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { SingletonService } from '../src/services/singleton.service.js';
+import { SingletonService, isMonitorCommandLine } from '../src/services/singleton.service.js';
 
 describe('SingletonService', () => {
   let tempDir: string;
@@ -127,5 +127,84 @@ describe('SingletonService', () => {
     const stopResult2 = await service.stopRunningInstance();
     expect(stopResult2.stopped).toBe(true);
     expect(fs.existsSync(lockFilePath)).toBe(false);
+  });
+
+  it('overwrites stale lock when lock timestamp is before system boot time', () => {
+    // 10 days ago (definitely before boot time)
+    const longAgoTime = Date.now() - 10 * 24 * 3600 * 1000;
+    fs.writeFileSync(
+      lockFilePath,
+      JSON.stringify({ pid: process.pid, startedAt: longAgoTime, startedAtIso: new Date(longAgoTime).toISOString() })
+    );
+
+    const service = new SingletonService(lockFilePath);
+    expect(service.getStatus().isRunning).toBe(false);
+
+    const res = service.acquire();
+    expect(res.acquired).toBe(true);
+
+    service.release();
+  });
+
+  it('manages stop signal file lifecycle correctly', () => {
+    const service = new SingletonService(lockFilePath);
+    const stopSignalPath = service.getStopSignalFilePath();
+
+    expect(fs.existsSync(stopSignalPath)).toBe(false);
+    expect(service.hasStopSignal(1234)).toBe(false);
+
+    // Send stop signal for PID 1234
+    service.signalStop(1234);
+    expect(fs.existsSync(stopSignalPath)).toBe(true);
+
+    // Matching PID should be true
+    expect(service.hasStopSignal(1234)).toBe(true);
+    // Non-matching PID should be false
+    expect(service.hasStopSignal(5678)).toBe(false);
+
+    // Wildcard stop signal (PID 0)
+    service.signalStop(0);
+    expect(service.hasStopSignal(1234)).toBe(true);
+    expect(service.hasStopSignal(5678)).toBe(true);
+
+    // Clear stop signal
+    service.clearStopSignal();
+    expect(fs.existsSync(stopSignalPath)).toBe(false);
+    expect(service.hasStopSignal(1234)).toBe(false);
+  });
+
+  it('matches monitor start command lines accurately', () => {
+    expect(isMonitorCommandLine('"C:\\nvm4w\\nodejs\\node.exe" "D:\\APPS\\Limiter\\dist\\cli.js" start')).toBe(true);
+    expect(isMonitorCommandLine('node D:\\APPS\\Limiter\\src\\cli.ts start')).toBe(true);
+    expect(isMonitorCommandLine('app-limit start -b')).toBe(true);
+
+    expect(isMonitorCommandLine('node D:\\APPS\\Limiter\\dist\\cli.js stop')).toBe(false);
+    expect(isMonitorCommandLine('node D:\\APPS\\Limiter\\dist\\cli.js monitor-status')).toBe(false);
+    expect(isMonitorCommandLine('node D:\\APPS\\Limiter\\dist\\cli.js autostart status')).toBe(false);
+    expect(isMonitorCommandLine('')).toBe(false);
+  });
+
+  it('stopViaBroadcastSignal returns true when stop signal is consumed and false on timeout', async () => {
+    const service = new SingletonService(lockFilePath);
+    const stopSignalPath = service.getStopSignalFilePath();
+
+    // Case 1: Timeout (no monitor consumes the signal)
+    const resultTimeout = await service.stopViaBroadcastSignal(250);
+    expect(resultTimeout).toBe(false);
+    expect(fs.existsSync(stopSignalPath)).toBe(false);
+
+    // Case 2: Simulated monitor consumes the signal
+    const consumerTimer = setTimeout(() => {
+      if (fs.existsSync(stopSignalPath)) {
+        fs.unlinkSync(stopSignalPath);
+      }
+    }, 100);
+    try {
+      const resultConsumed = await service.stopViaBroadcastSignal(1000);
+      expect(resultConsumed).toBe(true);
+      expect(fs.existsSync(stopSignalPath)).toBe(false);
+    } finally {
+      clearTimeout(consumerTimer);
+    }
   });
 });

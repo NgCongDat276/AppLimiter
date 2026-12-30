@@ -35,9 +35,18 @@ export function handleAutostartCommand(action?: 'enable' | 'disable' | 'status')
     console.log('---------------------------------');
     console.log(`Task Name:    ${TASK_NAME}`);
     console.log(`Status:       ${status.enabled ? 'ENABLED (starts automatically on logon)' : 'DISABLED'}`);
+    if (status.details) {
+      console.log(`Method:       ${status.details}`);
+    }
     console.log(`VBS Launcher: ${service.getVbsLauncherPath()}`);
     console.log(`CMD Launcher: ${service.getCmdLauncherPath()}`);
     console.log('');
+    if (status.enabled && !status.details?.includes('Administrator / Highest')) {
+      console.log('Note: Current autostart is running with Standard User privileges.');
+      console.log('To allow closing games/apps running as Administrator (e.g. FC Online),');
+      console.log('open PowerShell as Administrator and run: app-limit autostart enable');
+      console.log('');
+    }
     console.log('Use "app-limit autostart enable" or "app-limit autostart disable" to change.');
     console.log('');
   } else {
