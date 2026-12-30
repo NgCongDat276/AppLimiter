@@ -37,8 +37,20 @@ export interface ProcessSnapshot {
   timestampMs: number;
 }
 
+export interface CloseProcessResult {
+  success: boolean;
+  closedCount: number;
+  gracefulClosedCount?: number;
+  forcedClosedCount?: number;
+  error?: string;
+}
+
 export interface ProcessAdapter {
   getSnapshot(): Promise<ProcessSnapshot>;
   isRunning(processName: string, snapshot?: ProcessSnapshot): Promise<boolean>;
-  closeProcess(processName: string): Promise<{ success: boolean; closedCount: number; error?: string }>;
+  closeProcess(processName: string): Promise<CloseProcessResult>;
+}
+
+export interface NotificationAdapter {
+  notify(title: string, message: string): Promise<void>;
 }

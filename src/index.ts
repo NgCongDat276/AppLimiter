@@ -7,6 +7,7 @@ export * from './database/connection.js';
 export * from './database/app.repository.js';
 export * from './database/usage.repository.js';
 export * from './services/process.service.js';
+export * from './services/notification.service.js';
 export * from './services/usage.service.js';
 export * from './services/monitor.service.js';
 export * from './services/singleton.service.js';

@@ -1,18 +1,26 @@
 import type { AppRepository } from '../database/app.repository.js';
 import type { UsageService } from './usage.service.js';
-import type { ProcessAdapter, Clock } from '../core/types.js';
+import type { AppConfig, NotificationAdapter, ProcessAdapter, Clock } from '../core/types.js';
+import type { AdvanceUsageResult } from '../core/state-machine.js';
+import { formatDuration } from '../core/duration.js';
 import { ProcessService } from './process.service.js';
 import { SystemClock } from '../core/clock.js';
+
+/** Default warning thresholds before limit is reached: 5 minutes and 1 minute. */
+export const DEFAULT_WARNING_THRESHOLDS_SECONDS = [300, 60];
 
 export interface MonitorServiceOptions {
   appRepo: AppRepository;
   usageService: UsageService;
   processAdapter?: ProcessAdapter;
+  notificationAdapter?: NotificationAdapter;
   clock?: Clock;
   pollingIntervalMs?: number;
   checkpointIntervalMs?: number;
   /** Minimum interval between repeated PROCESS_CLOSE_FAILED logs for the same app. */
   failureLogThrottleMs?: number;
+  /** Warning thresholds in seconds before limit is reached (sorted descending automatically). */
+  warningThresholdsSeconds?: number[];
   logger?: MonitorLogger;
 }
 
@@ -25,13 +33,16 @@ export class MonitorService {
   private appRepo: AppRepository;
   private usageService: UsageService;
   private processAdapter: ProcessAdapter;
+  private notificationAdapter?: NotificationAdapter;
   private clock: Clock;
   private logger: MonitorLogger;
 
   private pollingIntervalMs: number;
   private checkpointIntervalMs: number;
   private failureLogThrottleMs: number;
+  private warningThresholdsSeconds: number[];
   private lastCloseFailureLogMs = new Map<string, number>();
+  private notifiedWarnings = new Map<number, Set<number>>();
 
   private isRunning = false;
   private isTicking = false;
@@ -42,17 +53,21 @@ export class MonitorService {
     this.appRepo = options.appRepo;
     this.usageService = options.usageService;
     this.processAdapter = options.processAdapter ?? new ProcessService();
+    this.notificationAdapter = options.notificationAdapter;
     this.clock = options.clock ?? new SystemClock();
     this.pollingIntervalMs = options.pollingIntervalMs ?? 1000;
     this.checkpointIntervalMs = options.checkpointIntervalMs ?? 5000;
     this.failureLogThrottleMs = options.failureLogThrottleMs ?? 60_000;
+    this.warningThresholdsSeconds = [...(options.warningThresholdsSeconds ?? DEFAULT_WARNING_THRESHOLDS_SECONDS)]
+      .filter((s) => s > 0)
+      .sort((a, b) => b - a);
     this.logger = options.logger ?? console;
   }
 
   /**
    * Run a single monitoring tick.
    * Takes a single snapshot of OS processes, computes elapsed usage,
-   * and checkpoints periodically.
+   * triggers warning notifications, enforces locks, and checkpoints periodically.
    */
   public async tick(): Promise<void> {
     if (this.isTicking) {
@@ -82,6 +97,20 @@ export class MonitorService {
         if (result.action !== 'NONE') {
           stateChanged = true;
           this.logEvent(result.action, app.processName, result.newLockedUntilMs);
+          // Reset warning state on cycle boundaries (LOCKED, UNLOCKED, DAY_RESET)
+          this.notifiedWarnings.delete(app.id);
+
+          if (result.action === 'LOCKED') {
+            await this.sendNotification(
+              `AppLimiter: ${app.processName} đã hết giờ`,
+              `${app.processName} đã đạt giới hạn và bị khóa trong ${formatDuration(app.lockSeconds)}.`
+            );
+          }
+        }
+
+        // Send pre-limit warning notifications while running and not locked
+        if (result.newLockedUntilMs === null && snapshot.runningNames.has(app.processName)) {
+          await this.checkAndSendWarnings(app, result);
         }
 
         if (result.shouldCloseProcess) {
@@ -96,6 +125,71 @@ export class MonitorService {
       }
     } finally {
       this.isTicking = false;
+    }
+  }
+
+  /**
+   * Check whether a running app has crossed any remaining-time warning threshold
+   * (e.g. 5m, 1m) and send a Windows toast notification once per threshold per cycle.
+   */
+  private async checkAndSendWarnings(app: AppConfig, result: AdvanceUsageResult): Promise<void> {
+    if (!this.notificationAdapter || this.warningThresholdsSeconds.length === 0) {
+      return;
+    }
+
+    const remainingSeconds = app.limitSeconds - result.newUsedSeconds;
+    if (remainingSeconds <= 0) {
+      return;
+    }
+
+    // Only consider thresholds strictly smaller than the app's configured limit
+    const applicableThresholds = this.warningThresholdsSeconds.filter((t) => t < app.limitSeconds);
+    if (applicableThresholds.length === 0) {
+      return;
+    }
+
+    let sent = this.notifiedWarnings.get(app.id);
+    if (!sent) {
+      sent = new Set<number>();
+      this.notifiedWarnings.set(app.id, sent);
+    }
+
+    // Find the lowest (most urgent) threshold that has been crossed and not yet sent
+    let thresholdToNotify: number | null = null;
+    for (const threshold of applicableThresholds) {
+      if (remainingSeconds <= threshold && !sent.has(threshold)) {
+        thresholdToNotify = threshold;
+      }
+    }
+
+    if (thresholdToNotify === null) {
+      return;
+    }
+
+    // Mark this threshold and all larger thresholds as already notified so we don't spam
+    for (const threshold of applicableThresholds) {
+      if (threshold >= thresholdToNotify) {
+        sent.add(threshold);
+      }
+    }
+
+    const remainingLabel = formatDuration(Math.ceil(remainingSeconds));
+    this.logger.log(`[AppLimiter] WARNING_NOTIFIED ${app.processName} (${remainingLabel} remaining)`);
+
+    await this.sendNotification(
+      `AppLimiter: ${app.processName} sắp hết giờ`,
+      `Còn ${remainingLabel} trước khi ${app.processName} bị đóng. Hãy lưu công việc của bạn!`
+    );
+  }
+
+  private async sendNotification(title: string, message: string): Promise<void> {
+    if (!this.notificationAdapter) {
+      return;
+    }
+    try {
+      await this.notificationAdapter.notify(title, message);
+    } catch (err: unknown) {
+      this.logger.error(`[AppLimiter] NOTIFICATION_FAILED: ${(err as Error).message ?? String(err)}`);
     }
   }
 
@@ -125,7 +219,17 @@ export class MonitorService {
       if (res.success) {
         this.lastCloseFailureLogMs.delete(processName);
         if (res.closedCount > 0) {
-          this.logger.log(`[AppLimiter] Closed ${processName} (${res.closedCount} process(es))`);
+          if (res.gracefulClosedCount && !res.forcedClosedCount) {
+            this.logger.log(
+              `[AppLimiter] Closed ${processName} gracefully (${res.gracefulClosedCount} process(es))`
+            );
+          } else if (res.gracefulClosedCount && res.forcedClosedCount) {
+            this.logger.log(
+              `[AppLimiter] Closed ${processName} (${res.gracefulClosedCount} graceful, ${res.forcedClosedCount} forced)`
+            );
+          } else {
+            this.logger.log(`[AppLimiter] Closed ${processName} (${res.closedCount} process(es))`);
+          }
         }
         return;
       }
@@ -204,4 +308,3 @@ export class MonitorService {
     return this.isRunning;
   }
 }
-

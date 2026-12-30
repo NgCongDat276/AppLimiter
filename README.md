@@ -29,7 +29,8 @@
 - ✅ **Chỉ giám sát ứng dụng được chỉ định:** Không bao giờ đếm hoặc can thiệp vào các ứng dụng ngoài danh sách cấu hình.
 - ⏱️ **Cộng dồn thời gian thông minh:** Mở 20 phút rồi tắt, sau đó mở thêm 40 phút = 60 phút tổng cộng.
 - 🛡️ **Hỗ trợ Multi-process:** Các trình duyệt như Chrome, Edge, Discord mở hàng chục process phụ nhưng chỉ được tính như 1 ứng dụng (không bị nhân thời gian theo số PID).
-- 🔒 **Khóa chu kỳ và cưỡng chế đóng:** Khi hết hạn sử dụng cho phép, monitor sẽ đóng app và chuyển sang trạng thái `LOCKED`. Nếu app cố mở lại trong thời gian khóa, monitor sẽ tự động đóng lại.
+- 🔒 **Khóa chu kỳ & đóng app lịch sự:** Khi hết hạn sử dụng, monitor gửi yêu cầu đóng cửa sổ bình thường (`taskkill /PID`) và chờ tối đa 5 giây để app tự thoát an toàn trước khi dùng `taskkill /F` cho các tiến trình còn lại. Nếu app cố mở lại trong thời gian khóa, monitor sẽ tự động đóng lại.
+- 🔔 **Thông báo Windows (Toast Notification) trước khi hết giờ:** Tự động hiện thông báo Windows khi còn **5 phút** và **1 phút** trước khi chạm ngưỡng (và thông báo khi bị khóa) để bạn kịp lưu công việc.
 - 🔄 **Reset lúc 00:00 theo giờ máy tính cục bộ:** Đúng nửa đêm, toàn bộ thời gian đã dùng và trạng thái khóa của mọi app được reset về 0, cho phép sử dụng chu kỳ mới cho ngày mới. Cấu hình app không bị mất.
 - 💤 **Bảo vệ khi máy tính Sleep/Shutdown:** Không tự suy diễn hay cộng thêm thời gian khi máy tính đang sleep hoặc khi monitor bị tắt.
 - 🚫 **Chống chạy trùng monitor (Singleton Guard):** Ngăn chặn việc chạy 2 tiến trình monitor cùng lúc gây cộng đôi thời gian, tự động dọn dẹp stale lock nếu process trước bị crash.
@@ -260,9 +261,9 @@ app-limit logs --oldest --no-pager
 ## Cảnh báo an toàn dữ liệu
 
 > ⚠️ **QUAN TRỌNG:**
-> Khi ứng dụng chạm ngưỡng giới hạn thời gian hoặc cố mở lại trong thời gian khóa, App Limiter sử dụng lệnh kết thúc tiến trình Windows (`taskkill /F`).
+> Khi ứng dụng chạm ngưỡng giới hạn thời gian, App Limiter sẽ hiện thông báo trước **5 phút** và **1 phút**, sau đó gửi yêu cầu đóng cửa sổ lịch sự (chờ tối đa 5 giây) rồi mới dùng `taskkill /F` cho các tiến trình chưa thoát.
 >
-> **Mọi dữ liệu chưa được lưu trong ứng dụng đó (như file chưa Save trong văn bản, tab làm việc dang dở) có thể bị mất.**
+> **Nếu bạn không kịp lưu dữ liệu trong thời gian chờ, dữ liệu chưa lưu (như file chưa Save, tab làm việc dang dở) vẫn có thể bị mất khi force-kill.**
 >
 > - Hãy cấu hình thời gian phù hợp và chủ động lưu tài liệu làm việc.
 > - Khuyến nghị thử nghiệm trước với các ứng dụng giải trí hoặc công cụ đơn giản (như Notepad, trình duyệt) với thời lượng ngắn (`--limit 1m --lock 2m`) trước khi áp dụng lâu dài.

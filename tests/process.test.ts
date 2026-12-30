@@ -106,4 +106,74 @@ describe('ProcessService', () => {
     // Current test process is running node.exe
     expect(snapshot.runningNames.has('node.exe')).toBe(true);
   });
+
+  describe('graceful close before force-kill', () => {
+    it('closes gracefully without force-killing when processes exit within grace period', async () => {
+      const gracefulPids: number[] = [];
+      const forcedPids: number[] = [];
+      let processes = [
+        { pid: 3001, name: 'notepad.exe' },
+        { pid: 3002, name: 'notepad.exe' },
+      ];
+
+      const service = new ProcessService({
+        psListFn: async () => processes,
+        gracefulKillPidFn: async (pid) => {
+          gracefulPids.push(pid);
+          // Process exits cleanly after graceful request
+          processes = processes.filter((p) => p.pid !== pid);
+        },
+        killPidFn: async (pid) => {
+          forcedPids.push(pid);
+        },
+        gracefulTimeoutMs: 2000,
+        gracefulPollIntervalMs: 500,
+        sleepFn: async () => {},
+      });
+
+      const result = await service.closeProcess('notepad.exe');
+
+      expect(result.success).toBe(true);
+      expect(result.closedCount).toBe(2);
+      expect(result.gracefulClosedCount).toBe(2);
+      expect(result.forcedClosedCount).toBe(0);
+      expect(gracefulPids).toEqual([3001, 3002]);
+      expect(forcedPids).toEqual([]);
+    });
+
+    it('falls back to force-kill only for processes that survive the grace period', async () => {
+      const gracefulPids: number[] = [];
+      const forcedPids: number[] = [];
+      let processes = [
+        { pid: 4001, name: 'chrome.exe' }, // exits gracefully
+        { pid: 4002, name: 'chrome.exe' }, // refuses graceful close, requires /F
+      ];
+
+      const service = new ProcessService({
+        psListFn: async () => processes,
+        gracefulKillPidFn: async (pid) => {
+          gracefulPids.push(pid);
+          if (pid === 4001) {
+            processes = processes.filter((p) => p.pid !== 4001);
+          }
+        },
+        killPidFn: async (pid) => {
+          forcedPids.push(pid);
+          processes = processes.filter((p) => p.pid !== pid);
+        },
+        gracefulTimeoutMs: 1500,
+        gracefulPollIntervalMs: 500,
+        sleepFn: async () => {},
+      });
+
+      const result = await service.closeProcess('chrome.exe');
+
+      expect(result.success).toBe(true);
+      expect(result.closedCount).toBe(2);
+      expect(result.gracefulClosedCount).toBe(1);
+      expect(result.forcedClosedCount).toBe(1);
+      expect(gracefulPids).toEqual([4001, 4002]);
+      expect(forcedPids).toEqual([4002]);
+    });
+  });
 });

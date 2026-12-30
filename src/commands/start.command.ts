@@ -6,6 +6,7 @@ import { getDatabase, closeDatabase } from '../database/connection.js';
 import { AppRepository } from '../database/app.repository.js';
 import { UsageRepository } from '../database/usage.repository.js';
 import { ProcessService } from '../services/process.service.js';
+import { NotificationService } from '../services/notification.service.js';
 import { UsageService } from '../services/usage.service.js';
 import { MonitorService } from '../services/monitor.service.js';
 import { SingletonService } from '../services/singleton.service.js';
@@ -153,12 +154,14 @@ export async function handleStartCommand(options: StartCommandOptions = {}): Pro
     const appRepo = new AppRepository(db);
     const usageRepo = new UsageRepository(db);
     const processService = new ProcessService();
+    const notificationService = new NotificationService();
     const clock = new SystemClock();
     const usageService = new UsageService(usageRepo, clock);
     monitorService = new MonitorService({
       appRepo,
       usageService,
       processAdapter: processService,
+      notificationAdapter: notificationService,
       clock,
       logger,
     });
@@ -175,7 +178,7 @@ export async function handleStartCommand(options: StartCommandOptions = {}): Pro
     logger.info(`[AppLimiter] Starting monitor (PID: ${process.pid}) for ${apps.length} application(s)...`);
     logger.info(`[AppLimiter] Monitored: ${apps.map((a) => a.processName).join(', ')}`);
     logger.info(
-      '[AppLimiter] WARNING: apps that reach their limit are FORCE-CLOSED (taskkill /F). Unsaved work will be lost.'
+      '[AppLimiter] Notice: apps receive warning notifications (5m, 1m) and a graceful close request (5s) before force-kill.'
     );
     logger.info(`[AppLimiter] Log file: ${logger.getLogFilePath()}`);
     logger.info('[AppLimiter] Running in foreground. Press Ctrl+C to stop.\n');
